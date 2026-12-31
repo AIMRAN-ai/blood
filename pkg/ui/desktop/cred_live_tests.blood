@@ -1,8 +1,9 @@
-/// Unit tests for `CredentialHost.Live` and Darwin Keychain status mapping.
-/// Never invokes the live Keychain with valid keys or secrets.
+/// Unit tests for `CredentialHost.Live` and the status codes in `cred_abi.h`.
+/// Never invokes the live Keychain with valid keys or secrets. On Windows, `win/cred_win_tests.c`
+/// stores real entries under keys of its own and removes them.
 namespace ui.desktop
 
-priv fn darwin_cred_with_nul(prefix: str, suffix: str) -> str {
+priv fn live_cred_with_nul(prefix: str, suffix: str) -> str {
     let raw = std.bytes.Bytes.new()
     raw.push_str(prefix)
     raw.push_byte(0u8)
@@ -10,13 +11,13 @@ priv fn darwin_cred_with_nul(prefix: str, suffix: str) -> str {
     raw.to_str() ?? ""
 }
 
-priv fn darwin_cred_repeated_str(len: u64, ch: u8) -> str {
+priv fn live_cred_repeated_str(len: u64, ch: u8) -> str {
     let raw = std.bytes.Bytes.with_capacity(len)
     raw.resize(len, ch)
     raw.to_str() ?? ""
 }
 
-test "cred_status_to_error maps every Darwin status code" {
+test "cred_status_to_error maps every native status code" {
     assert cred_status_to_error(CRED_ERR_NOT_FOUND) == CredentialError.NotFound
     assert cred_status_to_error(CRED_ERR_ACCESS_DENIED) == CredentialError.AccessDenied
     assert cred_status_to_error(CRED_ERR_INVALID_KEY) == CredentialError.InvalidKey
@@ -30,9 +31,9 @@ test "cred_status_to_error maps every Darwin status code" {
     assert cred_status_to_error(std.i32.MAX) == CredentialError.Failed
 }
 
-test "CredentialHost.Live rejects invalid keys and secrets before touching Keychain" {
-    let nul_s: str = darwin_cred_with_nul("svc", "tail")
-    let over_key: str = darwin_cred_repeated_str(MAX_CREDENTIAL_KEY_BYTES + 1u64, 'k')
+test "CredentialHost.Live rejects invalid keys and secrets before touching the system store" {
+    let nul_s: str = live_cred_with_nul("svc", "tail")
+    let over_key: str = live_cred_repeated_str(MAX_CREDENTIAL_KEY_BYTES + 1u64, 'k')
     let empty_secret: [u8; 0] = []
     let over_secret = std.bytes.Bytes.zeroed(MAX_CREDENTIAL_SECRET_BYTES + 1u64)
     let ok_secret: [u8; 2] = [0x11u8, 0x22u8]
@@ -66,8 +67,8 @@ test "CredentialHost.Live rejects invalid keys and secrets before touching Keych
     }
 }
 
-test "KeychainSys FFI rejects invalid inputs before Security.framework on Darwin" {
-    if !(std.os.target() is .MacOs) {
+test "KeychainSys FFI rejects invalid inputs before the system store on Darwin and Windows" {
+    if !(std.os.target() is .MacOs | .Windows) {
         return
     }
     let empty: [u8; 0] = []
@@ -108,8 +109,8 @@ test "KeychainSys FFI rejects invalid inputs before Security.framework on Darwin
     }
 }
 
-test "CredentialHost.Live returns Unsupported off Darwin" {
-    if std.os.target() is .MacOs {
+test "CredentialHost.Live returns Unsupported off Darwin and Windows" {
+    if std.os.target() is .MacOs | .Windows {
         return
     }
     let secret: [u8; 3] = [1u8, 2u8, 3u8]

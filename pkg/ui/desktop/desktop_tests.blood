@@ -980,6 +980,29 @@ test "macOS bridge enforces ARC and passes fake notification center denial/resto
     }
 }
 
+test "Windows Credential Manager backend passes its native tests" {
+    if !std.os.windows() {
+        return
+    }
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let td = std.r#test.TempDir.with_prefix("ui_desktop_win_tests")?
+        defer std.r#test.TempDir.close_quiet(move td)
+        let exe: str = td.join("cred_win_tests.exe")?
+        // Includes `cred_win.c`, with the flags `package.blood` compiles it with.
+        let built = run_cmd([
+            "clang.exe", "-std=c23", "-O1", "-Wall", "-Wextra", "-Wshadow", "-Werror",
+            "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS",
+            "pkg/ui/desktop/win/cred_win_tests.c",
+            "-ladvapi32", "-o", exe.clone(),
+        ])?
+        assert built.status is std.sys.Exit.Code { code: 0 }
+
+        let ran = run_cmd([exe])?
+        assert ran.status is std.sys.Exit.Code { code: 0 }
+        assert ran.stdout.contains("cred_win_tests=ok")
+    }
+}
+
 test "encode_extensions joins entries with a single allocation via Bytes.into_str" {
     let empty: Vec<str> = []
     assert ui.desktop.encode_extensions(empty)? == ""
