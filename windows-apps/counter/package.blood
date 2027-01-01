@@ -18,7 +18,7 @@ Package {
         symbols: []
         windows: Link {
             libs: ["libcmt", "libvcruntime", "ucrt"]
-            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS", "-Wl,/NODEFAULTLIB:libucrt.lib"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }
 }
