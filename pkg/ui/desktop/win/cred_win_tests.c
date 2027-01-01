@@ -112,8 +112,9 @@ static DWORD stored_entries(const char *svc, const char *acct) {
     return count;
 }
 
+// Counted without `cred_part_count`, so a mistake there shows.
 static DWORD entries_for(size_t len) {
-    return len <= CRED_PART_BYTES ? 1u : 1u + cred_part_count((uint32_t)len);
+    return len <= CRED_PART_BYTES ? 1u : 2u + (DWORD)((len - 1u) / CRED_PART_BYTES);
 }
 
 static void test_rejects_bad_input(void) {
@@ -143,18 +144,26 @@ static void test_rejects_bad_input(void) {
     CHECK(stored_entries(g_service, "bad") == 0u);
 }
 
+static void store_and_check(const char *acct, size_t len, uint8_t seed) {
+    CHECK(set_pattern(acct, len, seed) == BLOOD_UI_CRED_OK);
+    CHECK(holds_pattern(acct, len, seed));
+    CHECK(stored_entries(g_service, acct) == entries_for(len));
+}
+
 static void test_round_trips_every_size_class(void) {
-    const size_t sizes[] = { 1u, 36u, 2559u, 2560u, 2561u, 5120u, 5121u, 40000u, 65535u, 65536u };
+    const size_t sizes[] = { 1u, 36u, 2559u, 2560u, 2561u, 5120u, 5121u, BLOOD_UI_CRED_MAX_SECRET_BYTES };
     uint64_t n = 0u;
     CHECK(get_as(g_service, "sizes", &n) == BLOOD_UI_CRED_ERR_NOT_FOUND && n == 0u);
     CHECK(del_as(g_service, "sizes") == BLOOD_UI_CRED_ERR_NOT_FOUND);
-    // Every size over every other, so each kind replaces each kind.
+    // Every size over itself and over every other, so each kind replaces each kind. Windows writes
+    // each part to disk, so this stores as few secrets as that takes.
+    uint8_t seed = 0u;
     for (size_t a = 0u; a < ARRAYSIZE(sizes); a++) {
-        for (size_t b = 0u; b < ARRAYSIZE(sizes); b++) {
-            CHECK(set_pattern("sizes", sizes[a], (uint8_t)a) == BLOOD_UI_CRED_OK);
-            CHECK(set_pattern("sizes", sizes[b], (uint8_t)(b + 50u)) == BLOOD_UI_CRED_OK);
-            CHECK(holds_pattern("sizes", sizes[b], (uint8_t)(b + 50u)));
-            CHECK(stored_entries(g_service, "sizes") == entries_for(sizes[b]));
+        store_and_check("sizes", sizes[a], seed++);
+        store_and_check("sizes", sizes[a], seed++);
+        for (size_t b = a + 1u; b < ARRAYSIZE(sizes); b++) {
+            store_and_check("sizes", sizes[b], seed++);
+            store_and_check("sizes", sizes[a], seed++);
         }
     }
     CHECK(g_max_blob == CRED_PART_BYTES);
@@ -317,16 +326,19 @@ static void test_damage_and_outages_are_failures(void) {
     g_dead = false;
     CHECK(holds_pattern("broken", 6000u, 1u));
 
-    // Someone removed one part by hand: fail, return no partial secret, and accept a new one.
+    // Someone removed or cut one part by hand: fail, return no partial secret, and accept a new one.
     cred_key_t key;
     CHECK(cred_key_init(&key, bytes(g_service), strlen(g_service), bytes("broken"), 6u));
-    for (uint32_t slot = 0u; slot <= 1u; slot++) {
-        wchar_t target[CRED_TARGET_CAP];
-        cred_part_target(&key, slot, 1u, target);
-        (void)CredDeleteW(target, CRED_TYPE_GENERIC, 0u);
+    for (int cut = 0; cut <= 1; cut++) {
+        for (uint32_t slot = 0u; slot <= 1u; slot++) {
+            wchar_t target[CRED_TARGET_CAP];
+            cred_part_target(&key, slot, 1u, target);
+            (void)CredDeleteW(target, CRED_TYPE_GENERIC, 0u);
+            if (cut) CHECK(cred_write(&key, target, g_secret, 10u) == BLOOD_UI_CRED_OK);
+        }
+        CHECK(get_as(g_service, "broken", &n) == BLOOD_UI_CRED_ERR_FAILED && n == 0u && g_buf[0] == 0u);
+        CHECK(set_pattern("broken", 6000u, 8u) == BLOOD_UI_CRED_OK && holds_pattern("broken", 6000u, 8u));
     }
-    CHECK(get_as(g_service, "broken", &n) == BLOOD_UI_CRED_ERR_FAILED && n == 0u && g_buf[0] == 0u);
-    CHECK(set_pattern("broken", 6000u, 8u) == BLOOD_UI_CRED_OK && holds_pattern("broken", 6000u, 8u));
     CHECK(del_as(g_service, "broken") == BLOOD_UI_CRED_OK && stored_entries(g_service, "broken") == 0u);
 
     CHECK(cred_status(ERROR_NOT_FOUND) == BLOOD_UI_CRED_ERR_NOT_FOUND);
@@ -378,7 +390,8 @@ static void test_processes_never_mix_secrets(void) {
 
 int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "writer") == 0) return run_writer(argv[2], atoi(argv[3]));
-    snprintf(g_service, sizeof(g_service), "blood-test-%lu-%llu", GetCurrentProcessId(), GetTickCount64());
+    ULONGLONG start = GetTickCount64();
+    snprintf(g_service, sizeof(g_service), "blood-test-%lu-%llu", GetCurrentProcessId(), start);
 
     test_rejects_bad_input();
     test_round_trips_every_size_class();
@@ -397,6 +410,6 @@ int main(int argc, char **argv) {
     CHECK(swprintf(filter, ARRAYSIZE(filter), L"blood:%hs*", g_service) > 0);
     if (CredEnumerateW(filter, 0u, &left, &found)) CredFree(found);
     CHECK(left == 0u);
-    printf("cred_win_tests=ok (%d checks)\n", g_checks);
+    printf("cred_win_tests=ok (%d checks, %llu ms)\n", g_checks, GetTickCount64() - start);
     return 0;
 }

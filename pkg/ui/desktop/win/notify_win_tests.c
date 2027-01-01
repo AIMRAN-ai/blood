@@ -161,7 +161,7 @@ static BOOL test_SetForegroundWindow(HWND window) {
 }
 
 #define NOTE_GRACE_MS g_grace_ms
-#define NOTE_RETRY_MS 100u
+#define NOTE_RETRY_MS 25u
 #define malloc test_malloc
 #define free test_free
 #define Shell_NotifyIconW test_Shell_NotifyIconW
@@ -527,11 +527,11 @@ static void test_taskbar_comes_and_goes(void) {
     CHECK(post("t", NULL, "later", "later") == 0);
     // Each try is an add and a change. The first one starts by using the icon it had.
     int want = refused + 3 + 2 * (int)NOTE_MAX_RETRIES;
-    for (int i = 0; i < 300 && bar().refused < want; i++) Sleep(100u);
-    Sleep(5u * NOTE_RETRY_MS);
+    for (int i = 0; i < 1000 && bar().refused < want; i++) Sleep(20u);
+    Sleep(10u * NOTE_RETRY_MS);
     CHECK(bar().refused == want);
     set_bar(true, false);
-    Sleep(5u * NOTE_RETRY_MS);
+    Sleep(10u * NOTE_RETRY_MS);
     CHECK(bar().shows == 1);
     CHECK(SendNotifyMessageW(g_note_window, RegisterWindowMessageW(L"TaskbarCreated"), 0u, 0));
     CHECK(wait_for_shows(2, 3000u) && shows_text(L"later") && bar().adds == 2);
@@ -869,6 +869,7 @@ static int live(void) {
 
 int main(int argc, char **argv) {
     char self[1024];
+    ULONGLONG start = GetTickCount64();
     DWORD len = GetModuleFileNameA(NULL, self, sizeof(self));
     CHECK(len > 0u && len < sizeof(self));
     if (argc > 1 && strcmp(argv[1], "--live") == 0) return live();
@@ -904,6 +905,6 @@ int main(int argc, char **argv) {
     }
     reset();
     test_icon_leaves_with_the_program(self);
-    printf("notify_win_tests=ok (%d checks)\n", g_checks);
+    printf("notify_win_tests=ok (%d checks, %llu ms)\n", g_checks, GetTickCount64() - start);
     return 0;
 }
