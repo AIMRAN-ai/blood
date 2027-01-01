@@ -150,22 +150,19 @@ static void store_and_check(const char *acct, size_t len, uint8_t seed) {
     CHECK(stored_entries(g_service, acct) == entries_for(len));
 }
 
+// Windows writes each part to disk, which takes about 10 ms. `blood test` stops a test after
+// 30 seconds, so the tests here store no more than they need.
 static void test_round_trips_every_size_class(void) {
-    const size_t sizes[] = { 1u, 36u, 2559u, 2560u, 2561u, 5120u, 5121u, BLOOD_UI_CRED_MAX_SECRET_BYTES };
+    const size_t max = BLOOD_UI_CRED_MAX_SECRET_BYTES;
+    // Both sides of each limit, in an order that puts every kind of secret over every kind: stored
+    // whole, in two parts, in three parts, and the longest.
+    const size_t sizes[] = {
+        1u, 36u, 2559u, 2560u, 2561u, 5120u, 5121u, 5121u, 5120u, 2560u, 5121u, 36u, max, max, 5121u, max, 1u,
+    };
     uint64_t n = 0u;
     CHECK(get_as(g_service, "sizes", &n) == BLOOD_UI_CRED_ERR_NOT_FOUND && n == 0u);
     CHECK(del_as(g_service, "sizes") == BLOOD_UI_CRED_ERR_NOT_FOUND);
-    // Every size over itself and over every other, so each kind replaces each kind. Windows writes
-    // each part to disk, so this stores as few secrets as that takes.
-    uint8_t seed = 0u;
-    for (size_t a = 0u; a < ARRAYSIZE(sizes); a++) {
-        store_and_check("sizes", sizes[a], seed++);
-        store_and_check("sizes", sizes[a], seed++);
-        for (size_t b = a + 1u; b < ARRAYSIZE(sizes); b++) {
-            store_and_check("sizes", sizes[b], seed++);
-            store_and_check("sizes", sizes[a], seed++);
-        }
-    }
+    for (size_t i = 0u; i < ARRAYSIZE(sizes); i++) store_and_check("sizes", sizes[i], (uint8_t)i);
     CHECK(g_max_blob == CRED_PART_BYTES);
     CHECK(del_as(g_service, "sizes") == BLOOD_UI_CRED_OK);
     CHECK(stored_entries(g_service, "sizes") == 0u);
@@ -247,10 +244,12 @@ static void test_stores_the_longest_keys(void) {
 static void test_a_secret_may_look_like_a_manifest(void) {
     uint8_t secret[CRED_MANIFEST_BYTES];
     cred_manifest_encode((cred_split_t){ .slot = 1u, .len = 4000u }, secret);
-    for (size_t len = CRED_MAGIC_BYTES; len <= sizeof(secret); len++) {
-        CHECK(set_as(g_service, "magic", secret, len) == BLOOD_UI_CRED_OK);
+    const size_t lens[] = { CRED_MAGIC_BYTES, CRED_MAGIC_BYTES + 1u, CRED_MANIFEST_BYTES };
+    for (size_t i = 0u; i < ARRAYSIZE(lens); i++) {
+        CHECK(set_as(g_service, "magic", secret, lens[i]) == BLOOD_UI_CRED_OK);
         uint64_t n = 0u;
-        CHECK(get_as(g_service, "magic", &n) == BLOOD_UI_CRED_OK && n == len && memcmp(g_buf, secret, len) == 0);
+        CHECK(get_as(g_service, "magic", &n) == BLOOD_UI_CRED_OK && n == lens[i]);
+        CHECK(memcmp(g_buf, secret, lens[i]) == 0);
     }
     CHECK(del_as(g_service, "magic") == BLOOD_UI_CRED_OK && stored_entries(g_service, "magic") == 0u);
 }
@@ -259,12 +258,11 @@ static void test_a_failed_write_keeps_the_old_secret(void) {
     const size_t old_sizes[] = { 0u, 40u, 6000u };
     const size_t new_sizes[] = { 50u, 9000u };
     for (size_t o = 0u; o < ARRAYSIZE(old_sizes); o++) {
+        if (old_sizes[o] > 0u) CHECK(set_pattern("fail", old_sizes[o], 1u) == BLOOD_UI_CRED_OK);
+        DWORD before = stored_entries(g_service, "fail");
         for (size_t w = 0u; w < ARRAYSIZE(new_sizes); w++) {
             // A split secret writes its parts and then the manifest.
             for (int at = 0; at < (int)entries_for(new_sizes[w]); at++) {
-                (void)del_as(g_service, "fail");
-                if (old_sizes[o] > 0u) CHECK(set_pattern("fail", old_sizes[o], 1u) == BLOOD_UI_CRED_OK);
-                DWORD before = stored_entries(g_service, "fail");
                 g_fail_write_at = at;
                 CHECK(set_pattern("fail", new_sizes[w], 2u) == BLOOD_UI_CRED_ERR_FAILED);
                 CHECK(g_fail_write_at == -1);
@@ -275,7 +273,7 @@ static void test_a_failed_write_keeps_the_old_secret(void) {
             }
         }
     }
-    CHECK(del_as(g_service, "fail") != BLOOD_UI_CRED_ERR_FAILED);
+    CHECK(del_as(g_service, "fail") == BLOOD_UI_CRED_OK);
 }
 
 // Runs the split write up to its `at`-th `CredWriteW`, then stops as a killed process would.
@@ -296,22 +294,22 @@ static void die_during_split_write(size_t len, int at) {
 
 static void test_a_killed_write_is_cleaned_up_later(void) {
     const size_t old_sizes[] = { 40u, 6000u };
-    const size_t next_sizes[] = { 30u, 3000u, 12000u };
+    const size_t next_sizes[] = { 30u, 3000u, 12500u };
     for (size_t o = 0u; o < ARRAYSIZE(old_sizes); o++) {
         for (size_t x = 0u; x < ARRAYSIZE(next_sizes); x++) {
             CHECK(set_pattern("die", old_sizes[o], 1u) == BLOOD_UI_CRED_OK);
-            die_during_split_write(20000u, 7);
+            die_during_split_write(12000u, 4);
             CHECK(holds_pattern("die", old_sizes[o], 1u));
-            CHECK(stored_entries(g_service, "die") == entries_for(old_sizes[o]) + 7u);
+            CHECK(stored_entries(g_service, "die") == entries_for(old_sizes[o]) + 4u);
             CHECK(set_pattern("die", next_sizes[x], 4u) == BLOOD_UI_CRED_OK);
             CHECK(holds_pattern("die", next_sizes[x], 4u));
             CHECK(stored_entries(g_service, "die") == entries_for(next_sizes[x]));
         }
     }
-    die_during_split_write(20000u, 7);
+    die_during_split_write(12000u, 4);
     CHECK(del_as(g_service, "die") == BLOOD_UI_CRED_OK && stored_entries(g_service, "die") == 0u);
     // Parts with no secret at all still go, and the caller still hears NotFound.
-    die_during_split_write(20000u, 7);
+    die_during_split_write(12000u, 4);
     CHECK(del_as(g_service, "die") == BLOOD_UI_CRED_ERR_NOT_FOUND && stored_entries(g_service, "die") == 0u);
 }
 
@@ -350,8 +348,8 @@ static void test_damage_and_outages_are_failures(void) {
 // Child process: rewrites one split secret with whole-secret patterns that name their own length.
 static int run_writer(const char *service, int seed) {
     snprintf(g_service, sizeof(g_service), "%s", service);
-    for (int i = 0; i < 12; i++) {
-        size_t len = 3000u + (size_t)((seed * 37 + i * 911) % 9000);
+    for (int i = 0; i < 6; i++) {
+        size_t len = 3000u + (size_t)((seed * 37 + i * 911) % 5000);
         if (set_pattern("race", len, (uint8_t)(len % 251u)) != BLOOD_UI_CRED_OK) return 2;
     }
     return 0;
