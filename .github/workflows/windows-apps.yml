@@ -101,6 +101,7 @@ jobs:
           "C:\llvm\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Install Blood ${{ env.BLOOD_VERSION }}
+        id: blood
         timeout-minutes: 10
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -113,6 +114,7 @@ jobs:
           & "$root\bin\blood.exe" --version
           "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
+      # From here on each part runs even if an earlier one failed, so one run shows every problem.
       - name: Run the native tests
         timeout-minutes: 10
         run: |
@@ -126,6 +128,7 @@ jobs:
       # Only for the log: what this Windows reports about real notifications. A runner may have no
       # taskbar, so this cannot fail the run.
       - name: Show two real notifications
+        if: ${{ !cancelled() && steps.blood.outcome == 'success' }}
         timeout-minutes: 3
         continue-on-error: true
         run: |
@@ -134,6 +137,7 @@ jobs:
       # The package on its own, outside this checkout, so it meets the released standard library
       # as an app would, not the `std/` here.
       - name: Check and test ui.desktop
+        if: ${{ !cancelled() && steps.blood.outcome == 'success' }}
         timeout-minutes: 20
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -146,6 +150,7 @@ jobs:
           blood test
 
       - name: Use ui.desktop from an app
+        if: ${{ !cancelled() && steps.blood.outcome == 'success' }}
         timeout-minutes: 20
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -165,6 +170,8 @@ jobs:
           if ($out -ne "desktop-check=ok") { throw "The check did not finish." }
 
       - name: Check, test and build the counter app
+        id: counter
+        if: ${{ !cancelled() && steps.blood.outcome == 'success' }}
         timeout-minutes: 20
         env:
           BLOOD_CPU: generic # Starts on PCs without AVX2 too.
@@ -179,6 +186,7 @@ jobs:
           Write-Host "counter.exe: $((Get-Item counter.exe).Length) bytes"
 
       - name: Open the counter window, take a picture and close it
+        if: ${{ !cancelled() && steps.counter.outcome == 'success' }}
         timeout-minutes: 3
         run: |
           Add-Type -AssemblyName System.Drawing, System.Windows.Forms
