@@ -1,0 +1,11 @@
+/// Takes `ui` and `ui.desktop` from this copy of Blood, pinned to one commit. Both must come from
+/// the same repository: Blood refuses `ui.desktop` from one and `ui` from another.
+Package {
+    name: "desktop_check"
+    version: "0.1.0"
+    entry: "desktop_check.main"
+    deps: [
+        Dep { name: "ui", source: .Git { url: "https://github.com/AIMRAN-ai/blood.git", rev: "2ad86543dd09cd61b9f46acdd13210c7acd14149", path: "pkg/ui" }, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.desktop", source: .Git { url: "https://github.com/AIMRAN-ai/blood.git", rev: "2ad86543dd09cd61b9f46acdd13210c7acd14149", path: "pkg/ui/desktop" }, allow_ffi: true }
+    ]
+}

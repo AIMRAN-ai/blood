@@ -1,0 +1,25 @@
+/// Uses `ui.desktop` the way an app would: saves, reads and deletes one key in Windows Credential
+/// Manager, then shows a notification and takes it back.
+namespace desktop_check
+
+const SERVICE: str = "blood-desktop-check"
+const ACCOUNT: str = "demo"
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, ui.desktop.CredentialError, ui.desktop.Error } {
+    let secret = std.bytes.of_str("a key only this check uses")
+    provide { ui.desktop.KeychainSys, ui.desktop.CredentialHost.Live } {
+        ui.desktop.CredentialHost.set(SERVICE, ACCOUNT, secret)?
+        let found = ui.desktop.CredentialHost.get(SERVICE, ACCOUNT)?
+        ui.desktop.CredentialHost.delete(SERVICE, ACCOUNT)?
+        if found != secret { fail ui.desktop.CredentialError.Failed }
+    }
+    provide { ui.desktop.DesktopSys, ui.desktop.Host.Live } {
+        ui.desktop.notify(ui.desktop.Notification {
+            title: "Blood",
+            body: "Notifications work",
+            identifier: .Some("check"),
+        })?
+        ui.desktop.dismiss_notification("check")?
+    }
+    std.sys.Stdio.write_out("desktop-check=ok\n")?
+}

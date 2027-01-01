@@ -1,0 +1,15 @@
+/// Presses the buttons without opening a window.
+namespace counter
+
+test "Add counts up and Reset starts again" {
+    let s = State {}
+    let w = ui.Scene.open<Msg>(64, 320.0, 160.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw)
+    let buttons = ui.key("root").child("buttons")
+    w.input_with(mut s, .Activate { id: buttons.child("add") }, draw, on)
+    w.input_with(mut s, .Activate { id: buttons.child("add") }, draw, on)
+    assert s.count == 2
+    w.input_with(mut s, .Activate { id: buttons.child("reset") }, draw, on)
+    assert s.count == 0
+}

@@ -1,0 +1,217 @@
+name: Windows apps
+
+# Proves this copy's Windows work on a real Windows machine with the released compiler: the native
+# tests, the `ui.desktop` package, an app that takes it from Git, and a window app. It builds no
+# compiler. The counter app and a picture of its window are left as a download.
+on:
+  push:
+    branches: ["windows-apps*"] # One branch per Blood release, such as windows-apps-v0.0.29.
+    paths:
+      - "pkg/ui/desktop/**"
+      - "windows-apps/**"
+      - ".github/workflows/windows-apps.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-apps-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # This branch starts at the v0.0.28 release, so its packages match this compiler. The checksum is
+  # `sha256.windows-x86_64` for v0.0.28 in `.github/release/seed.json` on the `dev` branch.
+  BLOOD_VERSION: "0.0.28"
+  BLOOD_SHA256: "096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b"
+  # The LLVM that `windows.yml` tests with. The runner has LLVM 20, which can fail to link what
+  # v0.0.28 builds for older PCs (the original project's commit e94d3579 fixes that).
+  LLVM_VERSION: "21.1.8"
+  LLVM_SHA256: "749d22f565fcd5718dbed06512572d0e5353b502c03fe1f7f17ee8b8aca21a47"
+
+jobs:
+  windows:
+    name: Build and test on Windows
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Keep Unix line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+          git config --global core.symlinks false
+
+      - name: Check out the code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # From windows.yml: puts the MSVC tools and the Windows SDK where Clang finds them.
+      - name: Open the Visual Studio environment
+        run: |
+          $vswhere = "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ([string]::IsNullOrWhiteSpace($vsPath)) { throw "No Visual Studio with the C++ tools found." }
+          Import-Module (Join-Path $vsPath "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          $before = $env:PATH -split ';'
+          Enter-VsDevShell -VsInstallPath $vsPath -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          foreach ($p in ($env:PATH -split ';')) {
+            if ($p -and $before -notcontains $p) { $p | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+          }
+          foreach ($v in @("INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion", "VCToolsInstallDir")) {
+            $val = [System.Environment]::GetEnvironmentVariable($v)
+            if (-not [string]::IsNullOrWhiteSpace($val)) { "$v=$val" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append }
+          }
+
+      - name: Look for LLVM ${{ env.LLVM_VERSION }} from an earlier run
+        id: llvm
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: C:\llvm
+          key: windows-apps-llvm-${{ env.LLVM_SHA256 }}
+
+      - name: Download LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        timeout-minutes: 20
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $archive = Join-Path $env:RUNNER_TEMP "llvm.tar.xz"
+          $release = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION"
+          curl.exe -fsSL --retry 3 --retry-delay 5 -o $archive "$release/clang+llvm-$env:LLVM_VERSION-x86_64-pc-windows-msvc.tar.xz"
+          $sha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          if ($sha -ne $env:LLVM_SHA256) { throw "The LLVM download has the wrong SHA-256: $sha" }
+          New-Item -ItemType Directory -Force -Path C:\llvm | Out-Null
+          # Blood runs these two programs, and Clang needs its own headers. The rest is several GB.
+          & "$env:SystemRoot\System32\tar.exe" -xf $archive -C C:\llvm --strip-components=1 --include "*/bin/clang.exe" --include "*/bin/lld-link.exe" --include "*/lib/clang/*"
+          Remove-Item -LiteralPath $archive
+
+      - name: Keep LLVM for the next run
+        if: steps.llvm.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: C:\llvm
+          key: windows-apps-llvm-${{ env.LLVM_SHA256 }}
+
+      - name: Use LLVM ${{ env.LLVM_VERSION }}
+        run: |
+          # Added last, so it comes before the runner's own LLVM and any copy in Visual Studio.
+          "C:\llvm\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install Blood ${{ env.BLOOD_VERSION }}
+        timeout-minutes: 10
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $clang = (clang.exe --version | Out-String)
+          Write-Host $clang
+          if ($clang -notmatch "clang version $([regex]::Escape($env:LLVM_VERSION))\b") { throw "This is not LLVM $env:LLVM_VERSION." }
+          lld-link.exe --version
+          $root = Join-Path $env:RUNNER_TEMP "blood"
+          pwsh -NoProfile -File tools/install/install.ps1 -Version $env:BLOOD_VERSION -ExpectedSha256 $env:BLOOD_SHA256 -InstallRoot $root -NoPathUpdate
+          & "$root\bin\blood.exe" --version
+          "$root\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run the native tests
+        timeout-minutes: 10
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($name in @("cred_win_tests", "notify_win_tests")) {
+            $exe = Join-Path $env:RUNNER_TEMP "$name.exe"
+            clang.exe -std=c23 -O1 -Wall -Wextra -Wshadow -Werror -DWIN32_LEAN_AND_MEAN -DNOMINMAX -DUNICODE -D_UNICODE -DCOBJMACROS "pkg/ui/desktop/win/$name.c" -lshell32 -lole32 -loleaut32 -luser32 -luuid -ladvapi32 -o $exe
+            & $exe
+          }
+
+      # Only for the log: what this Windows reports about real notifications. A runner may have no
+      # taskbar, so this cannot fail the run.
+      - name: Show two real notifications
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          & (Join-Path $env:RUNNER_TEMP "notify_win_tests.exe") --live
+
+      # The package on its own, outside this checkout, so it meets the released standard library
+      # as an app would, not the `std/` here.
+      - name: Check and test ui.desktop
+        timeout-minutes: 20
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ws = Join-Path $env:RUNNER_TEMP "desktop"
+          New-Item -ItemType Directory -Force -Path "$ws/pkg/ui" | Out-Null
+          Copy-Item -Recurse pkg/ui/desktop "$ws/pkg/ui/desktop"
+          [System.IO.File]::WriteAllText("$ws/workspace.blood", "Workspace { members: [`"pkg/ui/desktop`"] }`n")
+          Set-Location $ws
+          blood check
+          blood test
+
+      - name: Use ui.desktop from an app
+        timeout-minutes: 20
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $app = Join-Path $env:RUNNER_TEMP "desktop-check"
+          Copy-Item -Recurse windows-apps/desktop-check $app
+          # Test this push, not the commit the manifest pins.
+          $manifest = Join-Path $app "package.blood"
+          $text = [System.IO.File]::ReadAllText($manifest)
+          $text = $text -replace 'url: "[^"]+"', "url: `"https://github.com/$env:GITHUB_REPOSITORY.git`""
+          $text = $text -replace 'rev: "[0-9a-f]{40}"', "rev: `"$env:GITHUB_SHA`""
+          [System.IO.File]::WriteAllText($manifest, $text)
+          Set-Location $app
+          blood pkg lock
+          blood build desktop_check.main -o desktop-check.exe
+          $out = (& ./desktop-check.exe | Out-String).Trim()
+          Write-Host $out
+          if ($out -ne "desktop-check=ok") { throw "The check did not finish." }
+
+      - name: Check, test and build the counter app
+        timeout-minutes: 20
+        env:
+          BLOOD_CPU: generic # Starts on PCs without AVX2 too.
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Copy-Item -Recurse windows-apps/counter (Join-Path $env:RUNNER_TEMP "counter")
+          Set-Location (Join-Path $env:RUNNER_TEMP "counter")
+          blood pkg lock
+          blood check
+          blood test
+          blood build counter.main -o counter.exe
+          Write-Host "counter.exe: $((Get-Item counter.exe).Length) bytes"
+
+      - name: Open the counter window, take a picture and close it
+        timeout-minutes: 3
+        run: |
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          $dir = Join-Path $env:RUNNER_TEMP "counter"
+          $app = Start-Process -FilePath "$dir\counter.exe" -PassThru
+          $null = $app.Handle # Without this, ExitCode stays empty.
+          $deadline = (Get-Date).AddSeconds(30)
+          do {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+          } until ($app.HasExited -or $app.MainWindowHandle -ne 0 -or (Get-Date) -gt $deadline)
+          if ($app.HasExited) { throw "The app closed by itself with exit code $($app.ExitCode)." }
+          if ($app.MainWindowHandle -eq 0) { $app.Kill(); throw "No window appeared within 30 seconds." }
+          Write-Host "Window: $($app.MainWindowTitle)"
+          Start-Sleep -Seconds 2
+          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $picture = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
+          $graphics = [System.Drawing.Graphics]::FromImage($picture)
+          $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+          $picture.Save("$dir\counter.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $graphics.Dispose()
+          $picture.Dispose()
+          [void]$app.CloseMainWindow()
+          if (-not $app.WaitForExit(10000)) { $app.Kill(); throw "The app did not close when asked." }
+          if ($app.ExitCode -ne 0) { throw "The app closed with exit code $($app.ExitCode)." }
+
+      - name: Save the app and its picture
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: counter-windows
+          path: |
+            ${{ runner.temp }}/counter/counter.exe
+            ${{ runner.temp }}/counter/counter.png
+          if-no-files-found: warn
+          retention-days: 30

@@ -1,0 +1,19 @@
+/// The smallest window app: a count and two buttons. To start an app of your own, copy this
+/// folder out of the repository and rename the package.
+Package {
+    name: "counter"
+    version: "0.1.0"
+    entry: "counter.main"
+    windows: Windows {
+        product: "Counter"
+        description: "Counter"
+    }
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    // Links as a window app, so Windows opens no console beside it.
+    ffi: Ffi {
+        symbols: []
+        windows: Link { ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
+}
