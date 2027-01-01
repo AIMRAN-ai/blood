@@ -185,11 +185,11 @@ jobs:
           blood build counter.main -o counter.exe
           Write-Host "counter.exe: $((Get-Item counter.exe).Length) bytes"
           # Windows does not include the Visual C++ runtime, so on a new PC an app that needs it
-          # does not start.
+          # does not start. The counter holds its own C runtime and must not use a second one.
           $needs = dumpbin.exe /nologo /dependents counter.exe | Select-String '\S+\.dll' | ForEach-Object { $_.Matches[0].Value }
           Write-Host "It needs: $($needs -join ' ')"
           if (-not $needs) { throw "dumpbin named no DLL." }
-          if ($needs -match '^(vcruntime|msvcp)') { throw "counter.exe needs the Visual C++ runtime." }
+          if ($needs -match '^(vcruntime|msvcp|ucrtbase|api-ms-win-crt)') { throw "counter.exe needs a C runtime beside it." }
 
       - name: Press a button in the counter window and take a picture
         if: ${{ !cancelled() && steps.counter.outcome == 'success' }}

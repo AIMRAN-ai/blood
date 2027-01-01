@@ -11,13 +11,12 @@ Package {
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
     ]
-    // A window app, so Windows opens no console beside it. The libraries put the Visual C++ runtime
-    // into the program, because Windows does not include it. The rest of the C library does come
-    // with Windows, so the program takes that from there.
+    // A window app, so Windows opens no console beside it. The libraries put the C runtime into the
+    // program, because Windows does not include all of it.
     ffi: Ffi {
         symbols: []
         windows: Link {
-            libs: ["libcmt", "libvcruntime", "ucrt"]
+            libs: ["libcmt", "libvcruntime", "libucrt"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
         }
     }
