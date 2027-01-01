@@ -1,8 +1,8 @@
 /* Shared C ABI for `pkg/ui_desktop` (`namespace ui.desktop`).
  *
- * Implemented on macOS in `mac/desktop_mac.m` and stubbed (returning
- * `BLOOD_DESKTOP_ERR_UNSUPPORTED`) on Linux and Windows in `desktop_stub.c`.
- * Blood validates inputs (including strict URL scheme filtering and embedded
+ * Implemented on macOS in `mac/desktop_mac.m` and on Windows in `win/desktop_win.c` and
+ * `win/notify_win.c`, and stubbed (returning `BLOOD_DESKTOP_ERR_UNSUPPORTED`) on Linux in
+ * `desktop_stub.c`. Blood validates inputs (including strict URL scheme filtering and embedded
  * NUL checks) before crossing FFI; the macOS implementation repeats length,
  * overflow, NUL, and scheme checks as defense-in-depth.
  */
@@ -119,6 +119,9 @@ int32_t blood_ui_desktop_reveal_file(const uint8_t *path, uint64_t path_len);
  * dropped without re-prompting, and subsequent calls recheck notification settings so delivery
  * resumes once permission is restored (or re-prompts if reset to not determined). Off-main-thread
  * calls validate/copy synchronously and return immediately upon queueing on the main queue.
+ * Windows needs no bundle. Calls from any thread queue the notification for a worker thread, which
+ * shows one at a time, cuts long text to what Windows accepts, and removes them when the process
+ * exits. On both, a notification replaces an earlier one with the same identifier.
  */
 int32_t blood_ui_desktop_notify(
     const uint8_t *title, uint64_t title_len,
@@ -133,7 +136,8 @@ int32_t blood_ui_desktop_notify(
  * identifier (returning `BLOOD_DESKTOP_ERR_NO_BUNDLE` otherwise), removes matching entries
  * from the in-flight pending queue, and removes matching pending and delivered requests from
  * `UNUserNotificationCenter`. Off-main-thread calls validate/copy synchronously and return
- * immediately upon queueing on the main queue.
+ * immediately upon queueing on the main queue. On Windows, calls return at once from any thread,
+ * and a notification that already ended is removed only while no newer one is on screen.
  */
 int32_t blood_ui_desktop_dismiss_notification(const uint8_t *identifier, uint64_t identifier_len);
 
@@ -150,7 +154,7 @@ int32_t blood_ui_desktop_dismiss_notification(const uint8_t *identifier, uint64_
  * if `NSApp` is nil, otherwise queue a single shared install on the main queue and wait up to
  * a bounded timeout, returning `BLOOD_DESKTOP_ERR_FAILED` if the main queue does not service
  * installation in time. Once installed, off-main-thread calls read the queue without waiting
- * on the main queue.
+ * on the main queue. On Windows, any thread may call at any time, and no call waits.
  */
 int32_t blood_ui_desktop_poll_notification_click(
     uint64_t *out_token,

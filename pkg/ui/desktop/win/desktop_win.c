@@ -3,8 +3,8 @@
 // - Scheme-validated external URL opening via ShellExecuteW
 // - Clipboard CF_HDROP (DROPFILES) and PNG read/write
 // - Generation-checked, SRWLOCK-guarded 64-slot result token table
-// - Taskbar badges and toast notifications validate inputs and return
-//   BLOOD_DESKTOP_ERR_UNSUPPORTED (require a host HWND / AppUserModelID / TrayHost).
+// - Taskbar badges validate inputs and return BLOOD_DESKTOP_ERR_UNSUPPORTED (require a host HWND)
+// Notifications are in notify_win.c.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -36,6 +36,7 @@
 // Omit <wchar.h> (pulls in Clang <intrin.h> __asm__ on MSVC x86); UCRT <string.h> has wcslen.
 
 #include "../desktop_abi.h"
+#include "desktop_win.h"
 
 #ifndef MB_ERR_INVALID_CHARS
 #define MB_ERR_INVALID_CHARS 0x00000008u
@@ -1349,43 +1350,16 @@ int32_t blood_ui_desktop_set_dock_badge(uint32_t has_label, const uint8_t *label
     return BLOOD_DESKTOP_ERR_UNSUPPORTED;
 }
 
-int32_t blood_ui_desktop_notify(
-    const uint8_t *title, uint64_t title_len,
-    const uint8_t *body, uint64_t body_len,
-    uint32_t has_subtitle, const uint8_t *subtitle, uint64_t subtitle_len,
-    uint32_t has_identifier, const uint8_t *identifier, uint64_t identifier_len
+// ---- Shared with `notify_win.c` ----
+
+int32_t blood_ui_desktop_win_widen(
+    const uint8_t *ptr, uint64_t len, uint64_t max_len, wchar_t **out_wide, size_t *out_wlen
 ) {
-    if (has_subtitle == 0u && subtitle_len != 0u) return BLOOD_DESKTOP_ERR_INVALID_ARG;
-    if (has_identifier == 0u && identifier_len != 0u) return BLOOD_DESKTOP_ERR_INVALID_ARG;
-    if (has_identifier != 0u && identifier_len == 0u) return BLOOD_DESKTOP_ERR_INVALID_ARG;
-    if (!desktop_validate_utf8_no_nul(title, title_len, BLOOD_DESKTOP_MAX_INPUT_BYTES) ||
-        !desktop_validate_utf8_no_nul(body, body_len, BLOOD_DESKTOP_MAX_INPUT_BYTES)) {
-        return BLOOD_DESKTOP_ERR_INVALID_ARG;
-    }
-    if (has_subtitle != 0u && !desktop_validate_utf8_no_nul(subtitle, subtitle_len, BLOOD_DESKTOP_MAX_INPUT_BYTES)) {
-        return BLOOD_DESKTOP_ERR_INVALID_ARG;
-    }
-    if (has_identifier != 0u && !desktop_validate_utf8_no_nul(identifier, identifier_len, BLOOD_DESKTOP_MAX_INPUT_BYTES)) {
-        return BLOOD_DESKTOP_ERR_INVALID_ARG;
-    }
-    // Windows toast notifications require an AppUserModelID and host HWND / TrayHost.
-    return BLOOD_DESKTOP_ERR_UNSUPPORTED;
+    return desktop_utf8_to_wide_opt(ptr, len, max_len, out_wide, out_wlen);
 }
 
-int32_t blood_ui_desktop_dismiss_notification(const uint8_t *identifier, uint64_t identifier_len) {
-    if (identifier_len == 0u || !desktop_validate_utf8_no_nul(identifier, identifier_len, BLOOD_DESKTOP_MAX_INPUT_BYTES)) {
-        return BLOOD_DESKTOP_ERR_INVALID_ARG;
-    }
-    // Windows toast notifications require an AppUserModelID and host HWND / TrayHost.
-    return BLOOD_DESKTOP_ERR_UNSUPPORTED;
-}
-
-int32_t blood_ui_desktop_poll_notification_click(uint64_t *out_token, uint64_t *out_len) {
-    if (out_token == NULL || out_len == NULL || out_token == out_len) {
-        return BLOOD_DESKTOP_ERR_INVALID_ARG;
-    }
-    *out_token = 0u;
-    *out_len = 0u;
-    // Windows toast click activation requires an AppUserModelID and host HWND / TrayHost.
-    return BLOOD_DESKTOP_ERR_UNSUPPORTED;
+bool blood_ui_desktop_win_store(
+    uint8_t *data, size_t len, uint64_t max_len, uint64_t *out_token, uint64_t *out_len
+) {
+    return desktop_slot_store_owned(data, len, max_len, out_token, out_len);
 }

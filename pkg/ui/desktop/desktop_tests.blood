@@ -697,12 +697,12 @@ test "Host.Live returns Unsupported on Linux and Windows and still validates inp
         // Ops that remain stubbed on both Linux and Windows return Unsupported without side effects.
         assert (try ui.desktop.set_dock_badge(.Some("1"))) is .Err(.Unsupported)
         assert (try ui.desktop.set_dock_badge(.None)) is .Err(.Unsupported)
-        assert (try ui.desktop.notify(ui.desktop.Notification { title: "Hi", body: "There", subtitle: .Some("Sub"), identifier: .Some("tag-1") })) is .Err(.Unsupported)
-        assert (try ui.desktop.dismiss_notification("tag-1")) is .Err(.Unsupported)
-        assert (try ui.desktop.poll_notification_click()) is .Err(.Unsupported)
 
         if std.os.target() is .Linux {
             // Linux links desktop_stub.c for all operations.
+            assert (try ui.desktop.notify(ui.desktop.Notification { title: "Hi", body: "There", subtitle: .Some("Sub"), identifier: .Some("tag-1") })) is .Err(.Unsupported)
+            assert (try ui.desktop.dismiss_notification("tag-1")) is .Err(.Unsupported)
+            assert (try ui.desktop.poll_notification_click()) is .Err(.Unsupported)
             assert (try ui.desktop.open_files(ui.desktop.OpenFileOptions {})) is .Err(.Unsupported)
             assert (try ui.desktop.save_file(ui.desktop.SaveFileOptions {})) is .Err(.Unsupported)
             assert (try ui.desktop.open_url("https://example.com")) is .Err(.Unsupported)
@@ -713,8 +713,11 @@ test "Host.Live returns Unsupported on Linux and Windows and still validates inp
             let png: [u8; 4] = [0x89u8, 0x50u8, 0x4eu8, 0x47u8]
             assert (try ui.desktop.clipboard_write_png(png)) is .Err(.Unsupported)
         } else {
-            // Windows implements dialogs, open_url, reveal_file, and clipboard in win/desktop_win.c;
-            // avoid opening modal UI or Explorer, and check POSIX-path and mixed file/dir refusal.
+            // Windows implements dialogs, open_url, reveal_file, and clipboard in win/desktop_win.c,
+            // and notifications in win/notify_win.c; avoid opening modal UI or Explorer and showing
+            // a notification, and check POSIX-path and mixed file/dir refusal.
+            ui.desktop.dismiss_notification("tag-1")?
+            assert ui.desktop.poll_notification_click()? is .None
             assert (try ui.desktop.open_files(ui.desktop.OpenFileOptions { can_choose_files: true, can_choose_directories: true })) is .Err(.Unsupported)
             assert (try ui.desktop.reveal_file("/tmp/a.txt")) is .Err(.InvalidInput { .. })
         }
@@ -745,10 +748,10 @@ test "Host.Live returns Unsupported on Linux and Windows and still validates inp
             assert (try ui.desktop.open_files(long_open)) is .Err(.Unsupported)
             assert (try ui.desktop.save_file(long_save)) is .Err(.Unsupported)
             assert (try ui.desktop.reveal_file(long_path)) is .Err(.Unsupported)
+            assert (try ui.desktop.notify(long_note)) is .Err(.Unsupported)
+            assert (try ui.desktop.dismiss_notification(long_s)) is .Err(.Unsupported)
         }
         assert (try ui.desktop.set_dock_badge(long_badge)) is .Err(.Unsupported)
-        assert (try ui.desktop.notify(long_note)) is .Err(.Unsupported)
-        assert (try ui.desktop.dismiss_notification(long_s)) is .Err(.Unsupported)
         assert std.perf.heap_allocs() == sys_a0
     }
 }
@@ -980,26 +983,29 @@ test "macOS bridge enforces ARC and passes fake notification center denial/resto
     }
 }
 
-test "Windows Credential Manager backend passes its native tests" {
+test "Windows native tests pass for credentials and notifications" {
     if !std.os.windows() {
         return
     }
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
         let td = std.r#test.TempDir.with_prefix("ui_desktop_win_tests")?
         defer std.r#test.TempDir.close_quiet(move td)
-        let exe: str = td.join("cred_win_tests.exe")?
-        // Includes `cred_win.c`, with the flags `package.blood` compiles it with.
-        let built = run_cmd([
-            "clang.exe", "-std=c23", "-O1", "-Wall", "-Wextra", "-Wshadow", "-Werror",
-            "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS",
-            "pkg/ui/desktop/win/cred_win_tests.c",
-            "-ladvapi32", "-o", exe.clone(),
-        ])?
-        assert built.status is std.sys.Exit.Code { code: 0 }
+        // Each one includes the C file it tests. Flags and libraries are those of `package.blood`.
+        for name in ["cred_win_tests", "notify_win_tests"] {
+            let exe: str = td.join("$name.exe")?
+            let built = run_cmd([
+                "clang.exe", "-std=c23", "-O1", "-Wall", "-Wextra", "-Wshadow", "-Werror",
+                "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-DCOBJMACROS",
+                "pkg/ui/desktop/win/$name.c",
+                "-lshell32", "-lole32", "-loleaut32", "-luser32", "-luuid", "-ladvapi32",
+                "-o", exe.clone(),
+            ])?
+            assert built.status is std.sys.Exit.Code { code: 0 }
 
-        let ran = run_cmd([exe])?
-        assert ran.status is std.sys.Exit.Code { code: 0 }
-        assert ran.stdout.contains("cred_win_tests=ok")
+            let ran = run_cmd([exe])?
+            assert ran.status is std.sys.Exit.Code { code: 0 }
+            assert ran.stdout.contains("$name=ok")
+        }
     }
 }
 
