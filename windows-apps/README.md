@@ -11,7 +11,7 @@ This branch starts at the Blood v0.0.28 release and adds to it. It does not chan
 
 ## Build without a Windows PC
 
-[`windows-apps.yml`](../.github/workflows/windows-apps.yml) runs on every push to a branch whose name starts with `windows-apps`. It installs Blood v0.0.28 and LLVM 21, runs the tests, builds the counter and opens its window. When it finishes, open the run on the repository's **Actions** page and download `counter-windows`. It holds `counter.exe` and a picture of the window.
+[`windows-apps.yml`](../.github/workflows/windows-apps.yml) runs on every push to a branch whose name starts with `windows-apps`. It installs Blood v0.0.28 and LLVM 21, runs the tests, builds the counter, opens its window and presses a button. When it finishes, open the run on the repository's **Actions** page and download `counter-windows`. It holds `counter.exe` and a picture of the window.
 
 ## Build on a Windows PC
 
@@ -26,6 +26,13 @@ blood pkg lock
 blood test
 blood run
 ```
+
+## An app that starts on any PC
+
+Copy two things from the counter for an app that you give to other people:
+
+- The `ffi` part of [`counter/package.blood`](counter/package.blood). Without it, an app that Blood v0.0.28 builds needs `VCRUNTIME140.dll`. Windows does not include that file, so the app does not start on a PC where no other program has installed it.
+- `BLOOD_CPU=generic` when you build. Without it, the app needs a processor with AVX2.
 
 ## Saved keys and notifications
 

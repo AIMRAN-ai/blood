@@ -184,12 +184,19 @@ jobs:
           blood test
           blood build counter.main -o counter.exe
           Write-Host "counter.exe: $((Get-Item counter.exe).Length) bytes"
+          # Windows does not include the Visual C++ runtime, so on a new PC an app that needs it
+          # does not start.
+          $needs = dumpbin.exe /nologo /dependents counter.exe | Select-String '\S+\.dll' | ForEach-Object { $_.Matches[0].Value }
+          Write-Host "It needs: $($needs -join ' ')"
+          if (-not $needs) { throw "dumpbin named no DLL." }
+          if ($needs -match '^(vcruntime|msvcp)') { throw "counter.exe needs the Visual C++ runtime." }
 
-      - name: Open the counter window, take a picture and close it
+      - name: Press a button in the counter window and take a picture
         if: ${{ !cancelled() && steps.counter.outcome == 'success' }}
         timeout-minutes: 3
         run: |
-          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
+          Add-Type -Namespace Native -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, System.UIntPtr extra);'
           $dir = Join-Path $env:RUNNER_TEMP "counter"
           $app = Start-Process -FilePath "$dir\counter.exe" -PassThru
           $null = $app.Handle # Without this, ExitCode stays empty.
@@ -201,14 +208,41 @@ jobs:
           if ($app.HasExited) { throw "The app closed by itself with exit code $($app.ExitCode)." }
           if ($app.MainWindowHandle -eq 0) { $app.Kill(); throw "No window appeared within 30 seconds." }
           Write-Host "Window: $($app.MainWindowTitle)"
-          Start-Sleep -Seconds 2
-          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $picture = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
-          $graphics = [System.Drawing.Graphics]::FromImage($picture)
-          $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
-          $picture.Save("$dir\counter.png", [System.Drawing.Imaging.ImageFormat]::Png)
-          $graphics.Dispose()
-          $picture.Dispose()
+
+          # Finds text and buttons by name, as a screen reader does.
+          $window = [System.Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
+          $inside = [System.Windows.Automation.TreeScope]::Descendants
+          function Find-Item([string]$name) {
+            $named = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+            for ($try = 0; $try -lt 100; $try++) {
+              $item = $window.FindFirst($inside, $named)
+              if ($item) { return $item }
+              Start-Sleep -Milliseconds 100
+            }
+            $all = $window.FindAll($inside, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { "'$($_.Current.Name)'" }
+            throw "Nothing in the window is named '$name'. It has: $($all -join ', ')"
+          }
+          try {
+            $null = Find-Item "Count: 0"
+            $spot = (Find-Item "Add one").Current.BoundingRectangle
+            [System.Windows.Forms.Cursor]::Position = [System.Drawing.Point]::new([int]($spot.X + $spot.Width / 2), [int]($spot.Y + $spot.Height / 2))
+            foreach ($leftDownThenUp in 2, 4) {
+              [Native.Mouse]::mouse_event($leftDownThenUp, 0, 0, 0, [UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 50
+            }
+            $null = Find-Item "Count: 1"
+            Write-Host "One real click on 'Add one', and the window says 'Count: 1'."
+          } finally {
+            # Also after a failure, to show what the window looked like.
+            Start-Sleep -Seconds 1
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $picture = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
+            $graphics = [System.Drawing.Graphics]::FromImage($picture)
+            $graphics.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+            $picture.Save("$dir\counter.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $graphics.Dispose()
+            $picture.Dispose()
+          }
           [void]$app.CloseMainWindow()
           if (-not $app.WaitForExit(10000)) { $app.Kill(); throw "The app did not close when asked." }
           if ($app.ExitCode -ne 0) { throw "The app closed with exit code $($app.ExitCode)." }

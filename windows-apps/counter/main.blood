@@ -10,10 +10,10 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     let t = ui.Theme.dark()
     let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(24.0) })
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }) { mut v =>
-        v.text("count", "Clicked ${s.count} times", ui.StyleId.none())
+        v.text("count", "Count: ${s.count}", ui.StyleId.none())
         v.row("buttons", ui.Box { gap: 8.0 }) { mut v =>
-            v.button("add", "Add one", .Add)
-            v.button("reset", "Reset", .Reset)
+            ui.kit.button(mut v, "add", "Add one", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Add)
+            ui.kit.button(mut v, "reset", "Reset", ui.kit.ButtonStyle {}, .Dark, .Reset)
         }
     }
 }
