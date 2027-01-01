@@ -34,6 +34,8 @@ Copy two things from the counter for an app that you give to other people:
 - The `ffi` part of [`counter/package.blood`](counter/package.blood). Without it, an app that Blood v0.0.28 builds needs `VCRUNTIME140.dll`. Windows does not include that file, so the app does not start on a PC where no other program has installed it.
 - `BLOOD_CPU=generic` when you build. Without it, the app needs a processor with AVX2.
 
+Windows Update does not update the runtime inside your app. To get a newer one, update the C++ build tools and build the app again.
+
 ## Saved keys and notifications
 
 An app that needs these takes `ui` and `ui.desktop` from this repository, at one commit. [`desktop-check/package.blood`](desktop-check/package.blood) shows the two lines, and [`desktop-check/main.blood`](desktop-check/main.blood) uses both features. [`ui.desktop`](../pkg/ui/desktop/README.md) describes them.
